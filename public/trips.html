@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CityStay: my trip</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+</head>
+<body>
+  <header></header>
+  <main>
+    <h1 style="margin:0 0 4px">My trip</h1>
+    <div class="status" id="status">Loading your saved stays...</div>
+    <div class="grid" id="results"></div>
+  </main>
+
+  <script src="/common.js"></script>
+  <script>
+    const results = document.getElementById('results');
+    const status = document.getElementById('status');
+
+    async function load() {
+      const saved = await api('/api/trips');
+      if (saved.length === 0) {
+        status.textContent = '';
+        results.innerHTML = `<div class="empty" style="grid-column:1/-1">Nothing saved yet. <a href="/">Search for stays</a> and click "Save to my trip".</div>`;
+        return;
+      }
+      const prices = saved.map(s => s.price).filter(p => p != null);
+      const cheapest = Math.min(...prices);
+      status.textContent = `${saved.length} saved ${saved.length === 1 ? 'stay' : 'stays'}. Cheapest is ${money(cheapest)}/night. Saved in the database, so they stay after a reload.`;
+      results.innerHTML = saved.map(l => cardHtml(l, `
+        <textarea placeholder="Notes (dates, who it's for, pros/cons)" data-id="${esc(l.id)}">${esc(l.note)}</textarea>
+        <div class="row">
+          <button class="secondary note" data-id="${esc(l.id)}">Save note</button>
+          <button class="secondary remove" data-id="${esc(l.id)}">Remove</button>
+        </div>`)).join('');
+    }
+
+    results.addEventListener('click', async e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const id = btn.dataset.id;
+      btn.disabled = true;
+      try {
+        if (btn.classList.contains('remove')) {
+          await api('/api/trips/' + encodeURIComponent(id), { method: 'DELETE' });
+          await refreshTripCount();
+          await load();
+        } else if (btn.classList.contains('note')) {
+          const note = results.querySelector(`textarea[data-id="${CSS.escape(id)}"]`).value;
+          await api('/api/trips/' + encodeURIComponent(id), { method: 'PATCH', body: { note } });
+          btn.textContent = 'Saved ✓';
+          setTimeout(() => { btn.textContent = 'Save note'; btn.disabled = false; }, 1200);
+        }
+      } catch (err) {
+        btn.disabled = false;
+        alert(err.message);
+      }
+    });
+
+    renderHeader('trips');
+    load().catch(err => { status.textContent = 'Something went wrong: ' + err.message; });
+  </script>
+</body>
+</html>

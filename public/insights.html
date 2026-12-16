@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CityStay: insights</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header></header>
+  <main>
+    <div class="controls">
+      <label>City
+        <select id="city"></select>
+      </label>
+      <div class="status" id="status" style="margin:0 0 10px"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Where is it cheapest to stay?</h2>
+      <p class="sub">Average price per night by neighborhood (neighborhoods with at least 5 listings), cheapest first. Computed by a MongoDB aggregation pipeline.</p>
+      <div class="chart-box"><canvas id="hoodChart"></canvas></div>
+      <details>
+        <summary>Numbers behind this chart</summary>
+        <table id="hoodTable"></table>
+      </details>
+      <details>
+        <summary>The pipeline MongoDB ran</summary>
+        <pre id="hoodPipeline"></pre>
+      </details>
+    </div>
+
+    <div class="panel">
+      <h2>How many stays fit each budget?</h2>
+      <p class="sub">Listings per price range per night, counted by MongoDB's <code>$bucket</code> stage.</p>
+      <div class="chart-box" style="height:300px"><canvas id="histChart"></canvas></div>
+      <details>
+        <summary>The pipeline MongoDB ran</summary>
+        <pre id="histPipeline"></pre>
+      </details>
+    </div>
+  </main>
+
+  <script src="/common.js"></script>
+  <script>
+    const citySel = document.getElementById('city');
+    const status = document.getElementById('status');
+    let hoodChart, histChart;
+    const BLUE = '#4a6fa5'; // soft blue, matches --accent in style.css
+
+    const BUCKET_LABELS = { 0: '$0-49', 50: '$50-99', 100: '$100-149', 150: '$150-199', 200: '$200-299', 300: '$300-499', 500: '$500-999', '1000+': '$1000+' };
+
+    async function load() {
+      status.textContent = 'Running the pipelines...';
+      const data = await api('/api/insights?city=' + encodeURIComponent(citySel.value));
+      status.textContent = `${data.total} listings in ${data.city}.`;
+
+      // Neighborhood chart: the numbers come straight from the pipeline result.
+      const n = data.neighborhoods;
+      hoodChart?.destroy();
+      hoodChart = new Chart(document.getElementById('hoodChart'), {
+        type: 'bar',
+        data: {
+          labels: n.map(r => r.neighborhood),
+          datasets: [{ label: 'Average price per night (USD)', data: n.map(r => r.avgPrice), backgroundColor: BLUE, borderRadius: 4 }]
+        },
+        options: {
+          indexAxis: 'y', maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: { callbacks: { label: c => `${money(c.raw)} avg  (${n[c.dataIndex].listings} listings, cheapest ${money(n[c.dataIndex].minPrice)})` } }
+          },
+          scales: { x: { title: { display: true, text: 'Average price per night ($)' } } }
+        }
+      });
+      document.getElementById('hoodTable').innerHTML =
+        `<tr><th>Neighborhood</th><th class="n">Avg price</th><th class="n">Cheapest</th><th class="n">Listings</th></tr>` +
+        (n.length ? n.map(r => `<tr><td>${esc(r.neighborhood)}</td><td class="n">${money(r.avgPrice)}</td><td class="n">${money(r.minPrice)}</td><td class="n">${r.listings}</td></tr>`).join('')
+                  : `<tr><td colspan="4">No neighborhood in this city has 5 or more listings.</td></tr>`);
+      document.getElementById('hoodPipeline').textContent = JSON.stringify(data.pipelines.neighborhoods, null, 2);
+
+      // Price histogram from $bucket
+      const h = data.histogram;
+      histChart?.destroy();
+      histChart = new Chart(document.getElementById('histChart'), {
+        type: 'bar',
+        data: {
+          labels: h.map(b => BUCKET_LABELS[b._id] ?? b._id),
+          datasets: [{ label: 'Listings', data: h.map(b => b.listings), backgroundColor: BLUE, borderRadius: 4 }]
+        },
+        options: {
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true, title: { display: true, text: 'Listings' } } }
+        }
+      });
+      document.getElementById('histPipeline').textContent = JSON.stringify(data.pipelines.histogram, null, 2);
+    }
+
+    citySel.addEventListener('change', () => load().catch(err => status.textContent = err.message));
+
+    (async () => {
+      renderHeader('insights');
+      const cities = await api('/api/cities');
+      citySel.innerHTML = cities.map(c => `<option>${esc(c)}</option>`).join('');
+      if (cities.includes('Porto')) citySel.value = 'Porto';
+      await load();
+    })().catch(err => { status.textContent = 'Something went wrong: ' + err.message; });
+  </script>
+</body>
+</html>

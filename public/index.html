@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CityStay: search</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+</head>
+<body>
+  <header></header>
+  <main>
+    <section class="hero">
+      <h1>Stays that fit your budget</h1>
+      <p>Search real listings by city, set your max price per night, and save the ones you like to your trip.</p>
+    <form class="controls" id="searchForm">
+      <label class="grow">City or neighborhood
+        <input type="text" id="q" list="cityList" placeholder="Try Porto, Barcelona, Sydney..." autocomplete="off">
+        <datalist id="cityList"></datalist>
+      </label>
+      <label>Max price per night: <span class="price-value" id="priceLabel"></span>
+        <input type="range" id="maxPrice" min="20" max="500" step="10" value="500">
+      </label>
+      <button type="submit">Search</button>
+    </form>
+    </section>
+
+    <div class="status" id="status">Pick a city to see real listings, cheapest first.</div>
+    <div class="grid" id="results"></div>
+  </main>
+
+  <script src="/common.js"></script>
+  <script>
+    const q = document.getElementById('q');
+    const slider = document.getElementById('maxPrice');
+    const priceLabel = document.getElementById('priceLabel');
+    const results = document.getElementById('results');
+    const status = document.getElementById('status');
+    let savedIds = new Set();
+
+    // 500 at the far right means "any price".
+    function showPrice() {
+      priceLabel.textContent = slider.value === slider.max ? 'any' : '$' + slider.value;
+    }
+    slider.addEventListener('input', showPrice);
+    // Re-run the search when the slider is let go, so the filter feels live.
+    slider.addEventListener('change', () => { if (q.value.trim()) search(); });
+    showPrice();
+
+    async function search() {
+      const params = new URLSearchParams({ q: q.value.trim() });
+      if (slider.value !== slider.max) params.set('maxPrice', slider.value);
+      status.textContent = 'Searching...';
+      try {
+        const data = await api('/api/search?' + params);
+        const limitText = slider.value === slider.max ? '' : ` under ${'$' + slider.value}/night`;
+        status.textContent = data.total === 0
+          ? `No listings match "${q.value}"${limitText}. Try a higher max price.`
+          : `${data.total} listings${limitText}` + (data.total > data.listings.length ? `, showing the ${data.listings.length} cheapest` : '') + '.';
+        results.innerHTML = data.listings.map(l => cardHtml(l, saveButton(l.id))).join('');
+      } catch (err) {
+        status.textContent = 'Something went wrong: ' + err.message;
+      }
+    }
+
+    function saveButton(id) {
+      return savedIds.has(String(id))
+        ? `<button class="saved" disabled>Saved to my trip &#10003;</button>`
+        : `<button class="save" data-id="${esc(id)}">Save to my trip</button>`;
+    }
+
+    // Save button: POST to the server, which writes to our trips collection.
+    results.addEventListener('click', async e => {
+      const btn = e.target.closest('button.save');
+      if (!btn) return;
+      btn.disabled = true;
+      try {
+        await api('/api/trips', { method: 'POST', body: { listing_id: btn.dataset.id } });
+        savedIds.add(btn.dataset.id);
+        btn.outerHTML = saveButton(btn.dataset.id);
+        await refreshTripCount();
+      } catch (err) {
+        btn.disabled = false;
+        alert('Could not save: ' + err.message);
+      }
+    });
+
+    document.getElementById('searchForm').addEventListener('submit', e => { e.preventDefault(); search(); });
+
+    (async () => {
+      savedIds = new Set(await renderHeader('search'));
+      const cities = await api('/api/cities').catch(() => []);
+      document.getElementById('cityList').innerHTML = cities.map(c => `<option value="${esc(c)}">`).join('');
+    })();
+  </script>
+</body>
+</html>
